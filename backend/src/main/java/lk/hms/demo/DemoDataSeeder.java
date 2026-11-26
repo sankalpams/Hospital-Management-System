@@ -25,7 +25,7 @@ import java.util.*;
 /**
  * Demo data: about a year of synthetic hospital activity so the analytics have real rows to aggregate.
  * Runs once when started with {@code hms.demo.seed=true} (env HMS_DEMO_SEED=true), sized by
- * {@code hms.demo.patients} (default 3000; appointments and admissions scale with it). A marker in
+ * the patients in {@code demo/patients_contact.csv} (appointments and admissions scale with their count). A marker in
  * system_settings stops a second run, and it refuses any database that already holds patients, so it
  * can never mix invented records into real ones. It writes straight to the tables (the services
  * refuse past dates) but keeps every rule the services keep: numbers come from the sequences table,
@@ -43,14 +43,11 @@ public class DemoDataSeeder implements ApplicationRunner {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
     private final HospitalTime time;
-    private final int patientTarget;
 
-    public DemoDataSeeder(JdbcTemplate jdbc, TransactionTemplate tx, HospitalTime time,
-                          @Value("${hms.demo.patients:3000}") int patientTarget) {
+    public DemoDataSeeder(JdbcTemplate jdbc, TransactionTemplate tx, HospitalTime time) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.time = time;
-        this.patientTarget = Math.max(100, Math.min(patientTarget, 20000));
     }
 
     @Override
@@ -187,7 +184,7 @@ public class DemoDataSeeder implements ApplicationRunner {
     private final class Run {
         final Random rnd = new Random(20261118L);
         // activity scales with the number of patients (3000 = the full year this seeder was tuned for)
-        final double scale = patientTarget / 3000.0;
+        final double scale = PatientContactImporter.load().size() / 3000.0;
         final ZoneId zone = time.zone();
         final LocalDate today = time.today();
         final LocalDate start = today.minusDays(365);
@@ -363,9 +360,12 @@ public class DemoDataSeeder implements ApplicationRunner {
             }
         }
 
+        /** Every patient comes from demo/patients_contact.csv; nothing about them is invented. */
         void patients() {
-            int oldPatients = (int) Math.round(patientTarget * 1700 / 3000.0);
-            for (int i = 0; i < patientTarget; i++) {
+            List<PatientContactImporter.Row> rows = PatientContactImporter.load();
+            int oldPatients = (int) Math.round(rows.size() * 1700 / 3000.0);
+            for (int i = 0; i < rows.size(); i++) {
+                PatientContactImporter.Row r = rows.get(i);
                 LocalDate reg = i < oldPatients
                         ? start.minusDays(between(1, 4 * 365))
                         // within the year, slowly growing: sqrt skews registrations towards recent months
@@ -373,19 +373,22 @@ public class DemoDataSeeder implements ApplicationRunner {
                 if (reg.isAfter(today.minusDays(1))) {
                     reg = today.minusDays(1);
                 }
-                String gender = chance(.53) ? "FEMALE" : "MALE";
-                int age = chance(.18) ? between(0, 13) : chance(.2) ? between(60, 88) : between(14, 59);
-                LocalDate dob = reg.minusYears(age).minusDays(between(0, 364));
+                if (reg.isBefore(r.dob())) {
+                    reg = r.dob();
+                }
                 LocalDateTime created = utc(reg.atTime(between(7, 17), between(0, 59)));
                 String mrn = number("HMS", reg.getYear());
                 long id = insert("""
-                        INSERT INTO patients (mrn, first_name, last_name, nic, gender, date_of_birth, blood_group, marital_status, phone,
-                                              city, district, status, registered_by, created_at, updated_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?)""",
-                        mrn, "FEMALE".equals(gender) ? pick(FIRST_F) : pick(FIRST_M), pick(LAST), age >= 16 ? nic(dob, gender) : null, gender, dob,
-                        chance(.7) ? pick(List.of("O+", "O+", "B+", "A+", "AB+", "O-", "A-", "B-")) : null,
-                        age >= 18 ? (chance(.65) ? "MARRIED" : "SINGLE") : null, phone(), null, pick(DISTRICTS), admin, created, created);
-                patients.add(new Pt(id, gender, dob, reg));
+                        INSERT INTO patients (mrn, first_name, last_name, nic, gender, date_of_birth, phone,
+                                              status, registered_by, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?)""",
+                        mrn, r.first(), r.last(), r.nic(), r.gender(), r.dob(), r.phone() != null ? r.phone() : r.guardian(),
+                        admin, created, created);
+                if (r.guardian() != null) {
+                    insert("INSERT INTO patient_emergency_contacts (patient_id, name, relationship, phone, is_primary) VALUES (?, 'Guardian', 'Guardian', ?, TRUE)",
+                            id, r.guardian());
+                }
+                patients.add(new Pt(id, r.gender(), r.dob(), reg));
                 count("patients");
             }
             patients.sort(Comparator.comparing(Pt::reg));

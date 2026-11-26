@@ -57,9 +57,8 @@ A year of invented hospital activity (patients, appointments, consultations, lab
 1. Railway → backend service → **Variables**, add:
    ```
    HMS_DEMO_SEED=true
-   HMS_DEMO_PATIENTS=1000
    ```
-   `HMS_DEMO_PATIENTS` sets the size: 1000 patients brings about 6,600 appointments, 6,500 invoices and 1,100 admissions. Activity scales with it; 3000 is the full size.
+   The patients are the 1,000 people in `backend/src/main/resources/demo/patients_contact.csv`; they bring about 6,600 appointments, 6,500 invoices and 1,100 admissions. To put that CSV onto a database seeded before it existed, start the backend once with `HMS_DEMO_PATIENT_CONTACTS=true`.
 2. Deploy. The app starts normally and fills the database in the background, about 5 minutes for 1000 patients. The deploy log ends with `Demo data seeded in … s: {…}` when it's done.
 3. **Remove both variables** and deploy once more.
 
